@@ -68,7 +68,25 @@ jobs:
       - working-directory: apps/cordn-coordinator
         run: pnpm check
       - working-directory: apps/cordn-coordinator
-        run: pnpm exec tauri android build --debug --apk --target x86_64 --ci
+        name: Build Android debug APK
+        shell: bash
+        run: |
+          set -eo pipefail
+          log="$RUNNER_TEMP/android-debug.log"
+          for attempt in 1 2 3; do
+            if pnpm exec tauri android build --debug --apk --target x86_64 --ci 2>&1 | tee "$log"; then exit 0; fi
+            if [ "$attempt" = 3 ] || ! grep -Eq 'Received status code (429|502|503|504)' "$log"; then break; fi
+            sleep $((attempt * 30))
+          done
+          python3 - "$log" <<'PY'
+          import re, sys
+          from pathlib import Path
+          lines = Path(sys.argv[1]).read_text(errors='replace').splitlines()
+          errors = [s for s in lines if re.match(r'\s*(?:error|e: |> |\* What went wrong:|Caused by:)', s, re.I)]
+          for line in (errors or lines[-8:])[:12]:
+              print('::error title=Android debug build::' + line[:700].replace('%', '%25'))
+          PY
+          exit 1
 
   # Guard the declared MSRV (rust-version = "1.88").
   msrv:
