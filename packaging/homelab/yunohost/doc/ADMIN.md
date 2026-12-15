@@ -1,3 +1,3 @@
-This is an outbound-only service. Find the public key and nprofile in the Cordn service journal. No domain or inbound port is needed.
+Open Cordn in the YunoHost portal. Keep this app restricted to trusted administrators: every authorized user can manage all coordinators. The web console runs behind nginx using a local socket. No additional port is required.
 
-The service stores its private identity in `__DATA_DIR__/identity.hex` and its database in `__DATA_DIR__/cordn.sqlite`. Protect the backups as private keys. Do not run a restored copy while the source is running.
+Create a coordinator or use **Import / Export** to restore an encrypted setup. Start the coordinator and share its public nprofile with clients. Protect `__DATA_DIR__/instances/` and platform backups as private keys. Do not run a restored copy while the source is running.

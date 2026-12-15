@@ -1,4 +1,5 @@
 /target
+/packaging/homelab/web/target/
 /references
 node_modules/
 

@@ -63,7 +63,7 @@ for src in files:
     elif src.suffix == '.gz':
         with tarfile.open(src, 'r:gz') as package:
             manifest = tomllib.loads(package.extractfile('cordn_ynh/manifest.toml').read().decode())
-            if manifest['id'] != 'cordn' or manifest['version'] != f'{version}~ynh1':
+            if manifest['id'] != 'cordn' or manifest['version'] != f'{version}~ynh2':
                 raise SystemExit('YunoHost metadata mismatch')
             for name in ('bin/cordn-amd64', 'bin/cordn-arm64', 'bin/run.sh', 'scripts/install',
                          'scripts/remove', 'scripts/backup', 'scripts/restore', 'scripts/upgrade'):

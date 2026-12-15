@@ -2,7 +2,7 @@ packaging_format = 2
 id = "cordn"
 name = "Cordn Coordinator"
 description.en = "Deliver encrypted MLS messages and key packages through Nostr relays"
-version = "0.5.20~ynh1"
+version = "0.5.20~ynh2"
 maintainers = ["toddsmith456"]
 
 [upstream]
@@ -15,13 +15,21 @@ helpers_version = "2.1"
 architectures = ["amd64", "arm64"]
 multi_instance = false
 ldap = false
-sso = false
+sso = true
 disk = "100M"
 ram.build = "128M"
 ram.runtime = "256M"
 
 [install]
+[install.domain]
+type = "domain"
+[install.path]
+type = "path"
+default = "/cordn"
 
+[resources.permissions]
+main.url = "/"
+main.allowed = "admins"
 [resources.system_user]
 [resources.install_dir]
 [resources.data_dir]

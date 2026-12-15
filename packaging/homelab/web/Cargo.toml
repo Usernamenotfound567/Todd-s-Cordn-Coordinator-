@@ -1,0 +1,25 @@
+[package]
+name = "cordn-web-admin"
+edition = "2021"
+version = "0.5.20"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["multipart"] }
+cordn-backup = { path = "../../../apps/cordn-coordinator/src-tauri/backup" }
+cordn-core = { path = "../../../crates/cordn-core" }
+cordn-server = { path = "../../../crates/cordn-server", features = ["server"] }
+nostr = { version = "0.44", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+url = "2"
+
+[profile.release]
+strip = true

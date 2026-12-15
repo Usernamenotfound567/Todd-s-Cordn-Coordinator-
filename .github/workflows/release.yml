@@ -274,8 +274,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          cargo build --release --locked --features server -p cordn-server
-          cp target/release/cordn-server cordn-${{ matrix.arch }}
+          cargo build --release --locked --manifest-path packaging/homelab/web/Cargo.toml
+          cp packaging/homelab/web/target/release/cordn-web-admin cordn-${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
           name: home-binary-${{ matrix.arch }}

@@ -27,7 +27,7 @@ fi
 umask 022
 pkg="cordn-$version.s9pk"
 "$cli" s9pk pack -o "$pkg"
-"$cli" s9pk inspect "$pkg" manifest | jq -e --arg v "$version:0" '
+"$cli" s9pk inspect "$pkg" manifest | jq -e --arg v "$version:1" '
     .id == "cordn" and .version == $v and .volumes == ["data"] and
     .images.cordn.source == "packed" and (.images.cordn.arch | sort) == ["aarch64", "x86_64"]'
 "$cli" s9pk inspect "$pkg" commitment
@@ -38,7 +38,7 @@ for platform in x86_64 aarch64; do
     arch=amd64
     if [[ $platform == aarch64 ]]; then arch=arm64; fi
     "$cli" s9pk inspect "$pkg" cat "images/$platform/cordn.squashfs" > "$tmp/image.sqfs"
-    unsquashfs -cat "$tmp/image.sqfs" usr/local/bin/cordn-server | cmp - "cordn-$arch"
+    unsquashfs -cat "$tmp/image.sqfs" usr/local/bin/cordn-web-admin | cmp - "cordn-$arch"
     unsquashfs -cat "$tmp/image.sqfs" usr/local/bin/run.sh | cmp - "$root/packaging/homelab/run.sh"
     cmp "cordn-$arch" "$tmp/cordn_ynh/bin/cordn-$arch"
 done

@@ -15,7 +15,7 @@ repo = here.parents[1]
 work = Path(sys.argv[1]).resolve()
 version = json.loads((repo / 'apps/cordn-coordinator/package.json').read_text())['version']
 ynh = here / 'yunohost'
-if tomllib.loads((ynh / 'manifest.toml').read_text())['version'] != f'{version}~ynh1':
+if tomllib.loads((ynh / 'manifest.toml').read_text())['version'] != f'{version}~ynh2':
     raise SystemExit('YunoHost version mismatch')
 
 # Official Debian bookworm-slim image layers from docker-library/official-images.
@@ -59,7 +59,7 @@ def build_image(arch, ref, expected):
         base_id = hashlib.file_digest(f, 'sha256').hexdigest()
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w') as tar:
-        add_file(tar, binary, 'usr/local/bin/cordn-server')
+        add_file(tar, binary, 'usr/local/bin/cordn-web-admin')
         add_file(tar, here / 'run.sh', 'usr/local/bin/run.sh')
     payload = buf.getvalue()
     app = blob('layer.v1.tar+gzip', gzip.compress(payload, mtime=0))

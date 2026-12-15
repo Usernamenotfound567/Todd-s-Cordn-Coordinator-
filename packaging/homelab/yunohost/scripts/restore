@@ -1,19 +1,21 @@
 #!/bin/bash
 source ../settings/scripts/_common.sh
 source /usr/share/yunohost/helpers
-ynh_restore "$install_dir"
-ynh_restore "/etc/systemd/system/$app.service"
-if [[ -f ./identity.hex ]]; then
-    if [[ -e "$data_dir/identity.hex" || -e "$data_dir/cordn.sqlite" || -e "$data_dir/cordn.sqlite-wal" ]]; then
+if [[ -d snapshot ]]; then
+    if [[ -n $(ls -A "$data_dir") ]]; then
         ynh_die "Restore requires an empty Cordn data directory"
     fi
-    test "$(sqlite3 -readonly ./cordn.sqlite 'PRAGMA integrity_check')" = ok
-    install -m 0600 -o "$app" -g "$app" identity.hex cordn.sqlite "$data_dir/"
-    if [[ -f cordn.env ]]; then install -m 0600 -o "$app" -g "$app" cordn.env "$data_dir/.env"; fi
+    for db in snapshot/instances/*/cordn.sqlite; do
+        if [[ -f $db ]]; then test "$(sqlite3 -readonly "$db" 'PRAGMA integrity_check')" = ok; fi
+    done
+    cp -a snapshot/. "$data_dir/"
 fi
-test -s "$data_dir/identity.hex" && test -s "$data_dir/cordn.sqlite" || ynh_die "Missing coordinator data"
-chown "$app:$app" "$data_dir"
+ynh_restore "$install_dir"
+ynh_restore "/etc/systemd/system/$app.service"
+ynh_restore "/etc/nginx/conf.d/$domain.d/$app.conf"
+chown -R "$app:$app" "$data_dir"
 chmod 0700 "$data_dir"
 systemctl daemon-reload
 systemctl enable "$app.service" --quiet
 register_cordn
+ynh_systemctl --service=nginx --action=reload

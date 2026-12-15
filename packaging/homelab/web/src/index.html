@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Cordn Coordinator</title>
+    <link rel="stylesheet" href="console.css" />
+    <script src="console.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <svg viewBox="0 0 40 40" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+            <path d="M32 10a16 16 0 1 0 0 20M26 15a8 8 0 1 0 0 10" />
+          </g>
+          <circle cx="33" cy="20" r="3.4" fill="currentColor" /></svg
+        ><b>Cordn</b><span>Coordinator</span><small id="version"></small
+        ><button hidden id="lock">Lock console</button>
+      </div>
+    </header>
+    <main>
+      <div id="notice" role="status" hidden></div>
+      <form id="login" class="card" hidden>
+        <div class="eyebrow">StartOS · Administrator</div>
+        <h1>Open your console</h1>
+        <p>
+          In the Cordn service, go to Actions and choose <strong>Show console key</strong>. This is
+          not your coordinator identity.
+        </p>
+        <label>Console key<input type="password" id="key" autocomplete="off" required /></label
+        ><button class="primary">Unlock console</button>
+      </form>
+      <section id="app" hidden>
+        <div class="top">
+          <div>
+            <div class="eyebrow">Server console</div>
+            <h1>Coordinators <small id="count"></small></h1>
+          </div>
+          <div class="buttons">
+            <button id="backup">Import / Export</button
+            ><button class="primary" id="add">+ Add coordinator</button>
+          </div>
+        </div>
+        <div class="layout">
+          <nav id="list" aria-label="Coordinators"></nav>
+          <div id="content">
+            <article id="overview" hidden>
+              <div class="hero">
+                <svg viewBox="0 0 320 240" aria-hidden="true">
+                  <g stroke="currentColor" fill="none">
+                    <circle cx="210" cy="100" r="32" />
+                    <circle cx="210" cy="100" r="64" />
+                    <circle cx="210" cy="100" r="96" />
+                    <circle cx="210" cy="100" r="128" />
+                    <circle cx="210" cy="100" r="160" />
+                    <circle cx="210" cy="100" r="192" />
+                    <path d="M92 51L210 100L245 9M194 196L210 100L285 161M92 51L194 196" />
+                  </g>
+                  <g fill="#90ebbe">
+                    <circle cx="92" cy="51" r="5" />
+                    <circle cx="210" cy="100" r="8" />
+                    <circle cx="194" cy="196" r="5" />
+                    <circle cx="245" cy="9" r="4" />
+                    <circle cx="285" cy="161" r="4" />
+                  </g>
+                </svg>
+                <span id="state" class="state"></span>
+                <h2 id="title"></h2>
+                <p id="server"></p>
+                <button id="toggle"></button>
+              </div>
+              <div class="stats">
+                <div>Connected relays<b id="connected"></b></div>
+                <div>Storage used<b id="size"></b></div>
+                <div>Retention<b id="days"></b></div>
+              </div>
+              <p class="note" id="health"></p>
+              <div class="card">
+                <div class="row">
+                  <h3>Public identity</h3>
+                  <select id="format" aria-label="Identity format">
+                    <option value="nprofile">nprofile</option>
+                    <option value="npub">npub</option>
+                    <option value="publicKey">Hex</option>
+                  </select>
+                </div>
+                <p>Share the nprofile with clients to include your relay addresses.</p>
+                <div class="row">
+                  <input id="public" readonly aria-label="Public identity" /><button id="copy">
+                    Copy
+                  </button>
+                </div>
+              </div>
+              <div class="card">
+                <div class="row">
+                  <h3>Configuration</h3>
+                  <button id="edit">Edit settings</button>
+                </div>
+                <ul id="relays"></ul>
+                <p id="about"></p>
+                <p id="website"></p>
+                <small id="announced"></small>
+              </div>
+              <button class="danger" id="remove">Delete coordinator</button>
+            </article>
+            <form class="card" id="settings" hidden>
+              <div class="eyebrow" id="context"></div>
+              <h2 id="editorTitle"></h2>
+              <label id="nameField">Display name<input id="name" maxlength="64" required /></label>
+              <label>Server name<input id="serverName" required maxlength="100" /></label>
+              <label
+                >Relay URLs <small>One per line</small
+                ><textarea rows="3" required id="urls" spellcheck="false"></textarea>
+              </label>
+              <label
+                >About<input
+                  id="description"
+                  maxlength="500"
+                  placeholder="Optional public description"
+              /></label>
+              <div class="pair">
+                <label
+                  >Website<input
+                    type="url"
+                    id="site"
+                    placeholder="https://"
+                    maxlength="512" /></label
+                ><label
+                  >Retention (days)<input type="number" id="retention" min="1" max="36500" required
+                /></label>
+              </div>
+              <label class="check"
+                ><input id="announce" type="checkbox" /> Announce this coordinator on relays</label
+              >
+              <div class="buttons">
+                <button class="primary" id="save">Save</button
+                ><button type="button" id="cancel">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+      <dialog id="transfer">
+        <div class="row">
+          <h2>Encrypted setup</h2>
+          <button id="close" aria-label="Close">&times;</button>
+        </div>
+        <p>
+          Anyone with the file and passphrase controls all included identities and stored data. Use
+          a trusted encrypted connection.
+        </p>
+        <form id="transferForm">
+          <label
+            >Operation<select id="operation">
+              <option value="export">Export all coordinators</option>
+              <option value="import">Import as new coordinators</option>
+            </select></label
+          >
+          <p id="hint"></p>
+          <label id="fileLabel">Backup file<input type="file" id="file" /></label
+          ><label>Passphrase<input type="password" id="pass" autocomplete="off" required /></label
+          ><label id="repeatLabel"
+            >Repeat passphrase<input
+              type="password"
+              id="repeat"
+              autocomplete="new-password" /></label
+          ><button class="primary" id="submitTransfer"></button>
+        </form>
+        <div id="preview" hidden>
+          <h3>Verified backup</h3>
+          <ul id="names"></ul>
+          <p id="capacity"></p>
+          <button class="primary" id="confirmImport">Add all as stopped coordinators</button>
+        </div>
+        <p role="status" id="transferMessage"></p>
+      </dialog>
+      <form hidden id="download" action="download" method="post">
+        <input name="ticket" id="ticket" />
+      </form>
+    </main>
+  </body>
+</html>

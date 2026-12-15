@@ -5,10 +5,13 @@ Wants=network-online.target
 
 [Service]
 User=__APP__
-Group=__APP__
+Group=www-data
+RuntimeDirectory=__APP__
+RuntimeDirectoryMode=0750
+Environment=CORDN_WEB_SOCKET=/run/__APP__/admin.sock
 WorkingDirectory=__DATA_DIR__
 Environment=CORDN_DATA_DIR=__DATA_DIR__
-Environment=CORDN_BIN=__INSTALL_DIR__/cordn-server
+Environment=CORDN_BIN=__INSTALL_DIR__/cordn-web-admin
 ExecStart=__INSTALL_DIR__/run.sh
 Restart=on-failure
 RestartSec=15

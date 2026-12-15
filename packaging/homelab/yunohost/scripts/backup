@@ -3,11 +3,19 @@ source ../settings/scripts/_common.sh
 source /usr/share/yunohost/helpers
 ynh_backup "$install_dir"
 ynh_backup "/etc/systemd/system/$app.service"
-# YunoHost copies declared files later. Snapshot SQLite now, including committed WAL data.
+ynh_backup "/etc/nginx/conf.d/$domain.d/$app.conf"
+# YunoHost copies declared paths later. Make a consistent snapshot of the whole registry now.
 if [[ ${BACKUP_CORE_ONLY:-0} != 1 && $(ynh_app_setting_get --key=do_not_backup_data) != 1 ]]; then
     umask 077
-    install -m 0600 "$data_dir/identity.hex" ./identity.hex
-    test -s "$data_dir/cordn.sqlite"
-    sqlite3 -readonly "$data_dir/cordn.sqlite" '.timeout 5000' '.backup cordn.sqlite'
-    if [[ -f "$data_dir/.env" ]]; then install -m 0600 "$data_dir/.env" ./cordn.env; fi
+    (
+        set -e
+        if systemctl is-active --quiet "$app"; then
+            systemctl stop "$app"
+            trap 'systemctl start "$app"' EXIT
+        fi
+        mkdir snapshot
+        for resource in instances.json instances .env .env.local; do
+            if [[ -e "$data_dir/$resource" ]]; then cp -a "$data_dir/$resource" snapshot/; fi
+        done
+    )
 fi
