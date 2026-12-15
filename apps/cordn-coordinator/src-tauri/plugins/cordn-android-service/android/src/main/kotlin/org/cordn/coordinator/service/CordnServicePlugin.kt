@@ -23,6 +23,12 @@ import org.json.JSONObject
 @InvokeArg class StartArgs { lateinit var configJson: String; var privateKeyHex: String? = null }
 @InvokeArg class InstanceStartArgs { lateinit var instanceId: String; lateinit var configJson: String; var privateKeyHex: String? = null }
 @InvokeArg class InstanceArgs { lateinit var instanceId: String }
+@InvokeArg class TransferArgs {
+    lateinit var uri: String
+    lateinit var password: String
+    lateinit var version: String
+    var exporting = false
+}
 @InvokeArg class CreateInstanceArgs { var name: String? = null }
 @InvokeArg class RenameInstanceArgs { lateinit var instanceId: String; lateinit var name: String }
 @InvokeArg class DeleteInstanceArgs { lateinit var instanceId: String }
@@ -31,6 +37,18 @@ import org.json.JSONObject
 
 @TauriPlugin(permissions = [Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "postNotifications")])
 class CordnServicePlugin(private val activity: Activity) : Plugin(activity) {
+    @Command fun transferSetup(invoke: Invoke) {
+        Thread {
+            try {
+                val args = invoke.parseArgs(TransferArgs::class.java)
+                val result = SetupTransfer(activity).run(args)
+                invoke.resolve(JSObject().apply { put("message", result) })
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Backup failed")
+            }
+        }.start()
+    }
+
     private fun root() = activity.noBackupFilesDir
     private fun readObject(file: File): JSONObject? =
         if (!file.isFile) null else runCatching { JSONObject(file.readText()) }.getOrNull()

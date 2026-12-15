@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import java.io.File
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -48,6 +49,43 @@ internal class PluginCommandTest {
         root.deleteRecursively(); root.mkdirs(); ShadowAlarmManager.setCanScheduleExactAlarms(true)
     }
     @After fun tearDown() { ShadowAlarmManager.setCanScheduleExactAlarms(true); root.deleteRecursively() }
+
+    @Test fun importRollsBackAndRechecksCapacityUnderLock() {
+        val original = InstanceRegistry.ensure(root).getJSONObject(0)
+        val originalDb = File(InstanceRegistry.instanceDir(root, original.getString("id")), "cordn.sqlite")
+        originalDb.writeText("existing")
+        val registry = InstanceRegistry.instancesFile(root)
+        val before = registry.readText()
+        val transfer = SetupTransfer(activity)
+        fun batch() = JSONArray().apply {
+            repeat(2) { i ->
+                val db = File(root, "staged-$i").apply { writeText("new-$i") }
+                put(JSONObject().put("name", original.getString("name")).put("database", db.path)
+                    .put("config", "{}").put("key", "ab".repeat(32)))
+            }
+        }
+        var calls = 0
+        assertThrows(IllegalStateException::class.java) {
+            transfer.install(batch()) { _, _ -> if (++calls == 2) error("simulated key storage failure") }
+        }
+        assertEquals(2, calls)
+        assertEquals(before, registry.readText())
+        assertEquals(1, InstanceRegistry.instancesDir(root).listFiles()!!.size)
+        val added = transfer.install(batch()) { _, _ -> }
+        assertEquals(listOf("Coordinator 1 (2)", "Coordinator 1 (3)"), added)
+        val imported = InstanceRegistry.list(root).drop(1)
+        assertEquals(2, imported.map { it.getString("id") }.distinct().size)
+        imported.forEachIndexed { i, row ->
+            val id = row.getString("id")
+            assertFalse(ReliabilitySettings.wanted(root, id))
+            assertEquals("new-$i", File(InstanceRegistry.instanceDir(root, id), "cordn.sqlite").readText())
+        }
+        InstanceRegistry.add(root, "Fourth")
+        val full = registry.readText()
+        assertThrows(IllegalArgumentException::class.java) { transfer.install(batch()) { _, _ -> fail() } }
+        assertEquals(full, registry.readText())
+        assertEquals("existing", originalDb.readText())
+    }
 
     @Test fun restartScheduleInstancePersistsNestedPayload() {
         val args = """{"instanceId":"default","payload":{"operation":"save","enabled":true,"times":["05:30","17:45"],"hourly":false}}"""

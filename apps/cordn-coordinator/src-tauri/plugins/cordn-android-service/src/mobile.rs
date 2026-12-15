@@ -45,6 +45,15 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 pub struct CordnAndroidService<R: Runtime>(PluginHandle<R>);
 
 impl<R: Runtime> CordnAndroidService<R> {
+    pub fn backup(&self, app: &AppHandle<R>, file: tauri_plugin_dialog::FilePath, export: bool, password: String) -> Result<String, String> {
+        #[derive(serde::Deserialize)]
+        struct Response { message: String }
+        self.0.run_mobile_plugin::<Response>("transferSetup", serde_json::json!({
+            "uri": file, "exporting": export, "password": password,
+            "version": app.package_info().version.to_string()
+        })).map(|r| r.message).map_err(|e| e.to_string())
+    }
+
     pub fn start(&self, payload: StartRequest) -> crate::Result<ServiceStatus> {
         payload.config.validate()?;
         #[cfg(target_os = "android")]

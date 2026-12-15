@@ -6,6 +6,7 @@
 		defaultConfig,
 		encodePubkey,
 		listInstances,
+		transferSetup,
 		createInstance,
 		deleteInstance,
 		renameInstance,
@@ -185,6 +186,31 @@
 	let maxAgeDays = $state(30);
 	let privateKey = $state('');
 	let busy = $state(false);
+	let exporting = $state(true);
+	let passphrase = $state('');
+	let repeated = $state('');
+	let transferMessage = $state('');
+	let transferring = $state(false);
+
+	async function transfer() {
+		if (transferring || !passphrase) return;
+		if (exporting && passphrase !== repeated) {
+			transferMessage = 'Passphrases do not match.';
+			return;
+		}
+		transferring = true;
+		transferMessage = exporting ? 'Choose a destination for the encrypted backup…' : 'Choose a backup to verify and preview…';
+		try {
+			const result = transferSetup(exporting, passphrase);
+			passphrase = repeated = '';
+			transferMessage = await result;
+			if (!exporting) await refreshInstances(selectedId);
+		} catch (error) {
+			transferMessage = String(error);
+		} finally {
+			transferring = false;
+		}
+	}
 	let error = $state('');
 	let pubkeyFormat = $state<'npub' | 'nprofile' | 'hex'>('npub');
 	let pubkeyDisplay = $state<PubkeyDisplay | null>(null);
@@ -715,6 +741,28 @@
 					<p class="inline-error" role="alert">{publishRelayError}</p>
 				{/if}
 			{/if}
+		</div>
+	</details>
+
+	<details class="panel" ontoggle={(event) => { if (!event.currentTarget.open) passphrase = repeated = ''; }}>
+		<summary><span><strong>Import / Export</strong><small>Encrypted setup · {MAX_INSTANCES - instances.length} free slots</small></span></summary>
+		<div class="panel-content">
+			<p>Anyone with this backup and its passphrase controls your identities and stored data. Keep them separate.</p>
+			<label>Operation
+				<select bind:value={exporting} disabled={transferring} onchange={() => { passphrase = repeated = transferMessage = ''; }}>
+					<option value={true}>Export all coordinators</option>
+					<option value={false}>Import as new coordinators</option>
+				</select>
+			</label>
+			<p>{exporting ? 'Initialize and stop every coordinator first. Includes settings, identities and databases. Schedules and recovery settings stay on this device.' : 'Review the backup before adding all coordinators. They will stay stopped. Existing data will not be replaced.'}</p>
+			<label>Passphrase<input type="password" autocomplete="off" disabled={transferring} bind:value={passphrase} /></label>
+			{#if exporting}
+				<label>Repeat passphrase<input type="password" autocomplete="new-password" disabled={transferring} bind:value={repeated} /></label>
+			{/if}
+			<button type="button" disabled={busy || transferring || !passphrase || (exporting && !repeated)} onclick={transfer}>
+				{transferring ? 'Working…' : exporting ? 'Choose destination' : 'Choose backup and preview'}
+			</button>
+			<p role="status">{transferMessage}</p>
 		</div>
 	</details>
 

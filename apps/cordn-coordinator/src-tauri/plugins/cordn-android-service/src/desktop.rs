@@ -96,6 +96,8 @@ struct InstanceRuntime {
 }
 
 struct Inner {
+    _process_lock: File,
+    active: std::sync::atomic::AtomicUsize,
     data_dir: PathBuf,
     instances: Mutex<HashMap<String, InstanceRuntime>>,
 }
@@ -112,8 +114,10 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     let data_dir = app
         .path()
         .app_local_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("com.toddsmith456.cordn.coordinator"));
+        .map_err(|e| crate::Error::InvalidConfig(e.to_string()))?;
     fs::create_dir_all(&data_dir)?;
+    let process_lock = cordn_backup::desktop::lock(&data_dir)
+        .map_err(|e| crate::Error::InvalidConfig(e.to_string()))?;
     init_logging(&data_dir);
 
     let mut instances = load_or_migrate_instances(&data_dir)?;
@@ -122,6 +126,8 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     }
 
     let inner = Arc::new(Inner {
+        _process_lock: process_lock,
+        active: Default::default(),
         data_dir,
         instances: Mutex::new(instances),
     });
@@ -266,6 +272,45 @@ fn hydrate_worker_state(data_dir: &Path, rt: &mut InstanceRuntime) {
 }
 
 impl<R: Runtime> CordnAndroidService<R> {
+    pub fn backup(&self, app: &AppHandle<R>, file: tauri_plugin_dialog::FilePath, export: bool, password: String) -> Result<String, String> {
+        use cordn_backup::desktop::{install, preview, save};
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+        let root = &self.inner.data_dir;
+        let path = file.into_path().map_err(|e| e.to_string())?;
+        if export {
+            let guard = self.inner.instances.lock().unwrap();
+            if self.inner.active.load(std::sync::atomic::Ordering::SeqCst) != 0 || guard.values().any(|rt| !matches!(rt.worker.state.as_str(), "stopped" | "error")) {
+                return Err("Stop all coordinators and wait for shutdown before exporting".into());
+            }
+            save(root, &path, password, &app.package_info().version.to_string()).map_err(|e| e.to_string())?;
+            return Ok("Encrypted backup exported".into());
+        }
+        let stage = cordn_backup::inspect(root, File::open(path).map_err(|e| e.to_string())?, password).map_err(|e| e.to_string())?;
+        let count = self.inner.instances.lock().unwrap().len();
+        let summary = preview(&stage, count);
+        if count + stage.records.len() > MAX_INSTANCES {
+            return Err(format!("{summary}\nNot enough slots. Nothing imported."));
+        }
+        if !app.dialog().message(format!("{summary}\nAdd all as new, stopped coordinators?"))
+            .buttons(MessageDialogButtons::YesNo).blocking_show() {
+            return Ok("Cancelled".into());
+        }
+        let mut guard = self.inner.instances.lock().unwrap();
+        let disk = cordn_backup::desktop::registry(root).map_err(|e| e.to_string())?;
+        if disk.len() != guard.len() || disk.iter().any(|i| !guard.contains_key(&i.id)) {
+            return Err("Registry changed. Restart the application.".into());
+        }
+        let mut names = vec![];
+        for item in install(root, stage).map_err(|e| e.to_string())? {
+            names.push(item.name.clone());
+            let info = InstanceInfo { id: item.id, name: item.name, created_at: item.created_at };
+            let mut rt = InstanceRuntime { info, worker: WorkerState::stopped() };
+            hydrate_worker_state(root, &mut rt);
+            guard.insert(rt.info.id.clone(), rt);
+        }
+        Ok(format!("Added: {}", names.join(", ")))
+    }
+
     pub fn list_instances(&self) -> crate::Result<InstancesResponse> {
         let instances = {
             let guard = self.inner.instances.lock().unwrap();
@@ -458,6 +503,12 @@ impl<R: Runtime> CordnAndroidService<R> {
         }
 
         let dir = instance_dir(&self.inner.data_dir, &payload.instance_id);
+        let mut guard = self.inner.instances.lock().unwrap();
+        let rt = guard.get_mut(&payload.instance_id)
+            .ok_or_else(|| crate::Error::InvalidConfig("unknown instance".into()))?;
+        if matches!(rt.worker.state.as_str(), "starting" | "running" | "stopping") {
+            return Ok(build_status(&dir, &rt.worker));
+        }
         fs::create_dir_all(&dir)?;
         let private_key =
             get_or_create_identity(&dir, payload.private_key_hex.as_deref())?;
@@ -466,18 +517,10 @@ impl<R: Runtime> CordnAndroidService<R> {
             &serde_json::to_vec(&payload.config)?,
         )?;
 
-        {
-            let mut guard = self.inner.instances.lock().unwrap();
-            let rt = guard
-                .get_mut(&payload.instance_id)
-                .ok_or_else(|| crate::Error::InvalidConfig("unknown instance".into()))?;
-            if matches!(rt.worker.state.as_str(), "starting" | "running") {
-                return Ok(build_status(&dir, &rt.worker));
-            }
-            rt.worker.manually_stopped = false;
-            rt.worker.state = "starting".into();
-            rt.worker.last_error = None;
-        }
+        rt.worker.manually_stopped = false;
+        rt.worker.state = "starting".into();
+        rt.worker.last_error = None;
+        drop(guard);
 
         spawn_worker(self.inner.clone(), payload.instance_id.clone(), payload.config, private_key);
         reschedule_timer(&self.inner, &payload.instance_id);
@@ -761,6 +804,8 @@ fn spawn_worker(inner: Arc<Inner>, instance_id: String, config: CoordinatorConfi
     {
         let mut guard = inner.instances.lock().unwrap();
         if let Some(rt) = guard.get_mut(&instance_id) {
+            if rt.worker.manually_stopped { return; }
+            inner.active.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             rt.worker.stop_tx = Some(stop_tx);
         } else {
             return;
@@ -768,6 +813,11 @@ fn spawn_worker(inner: Arc<Inner>, instance_id: String, config: CoordinatorConfi
     }
 
     std::thread::spawn(move || {
+        struct Active<'a>(&'a std::sync::atomic::AtomicUsize);
+        impl Drop for Active<'_> {
+            fn drop(&mut self) { self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); }
+        }
+        let _active = Active(&inner.active);
         let rt = match tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

@@ -1,4 +1,5 @@
 const COMMANDS: &[&str] = &[
+    "backup",
     "start",
     "restart_schedule",
     "stop",

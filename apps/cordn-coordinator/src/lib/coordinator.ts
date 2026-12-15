@@ -2,6 +2,10 @@ import { invoke } from '@tauri-apps/api/core';
 
 const plugin = 'plugin:cordn-android-service';
 
+export function transferSetup(exporting: boolean, password: string) {
+	return invoke<string>(`${plugin}|backup`, { export: exporting, password });
+}
+
 export type CoordinatorConfig = {
 	relayUrls: string[];
 	serverName: string;

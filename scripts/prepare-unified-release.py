@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 
 version = os.environ.get("RELEASE_VERSION", "")
 if not version or any(ch not in "0123456789." for ch in version):
@@ -25,41 +26,39 @@ for old in out.iterdir():
 
 files = [p for p in root.rglob("*") if p.is_file()]
 
-def only_one(label, predicate):
-    hits = [p for p in files if predicate(p)]
-    if len(hits) != 1:
-        raise SystemExit(f"Expected exactly one {label}; found {len(hits)}: {[p.name for p in hits]}")
-    return hits[0]
+# Public asset names and internal package names differ in v0.5.19.
+expected = {
+    f"cordn-coordinator_{version}_amd64.deb": ("todd-s-coordinator", "amd64"),
+    f"cordn-coordinator_{version}_arm64.deb": ("todd-s-coordinator", "arm64"),
+    f"cordn-server_{version}_arm64.deb": ("cordn-server", "arm64"),
+    f"cordn-coordinator-{version}-1.x86_64.rpm": ("todd-s-coordinator", "x86_64"),
+    f"cordn-coordinator-{version}-1.aarch64.rpm": ("todd-s-coordinator", "aarch64"),
+    f"cordn-coordinator-{version}-android-arm64.apk": None,
+    f"cordn-coordinator-{version}-android-armv7.apk": None,
+}
+if sorted(p.name for p in files) != sorted(expected):
+    raise SystemExit(f"Unexpected release matrix: {sorted(p.name for p in files)}")
 
-selected = []
-# Desktop GUI packages: exactly one DEB and one RPM for each requested architecture.
-for arch, tokens in (("x86_64", ("amd64", "x86_64")), ("arm64", ("arm64", "aarch64"))):
-    for ext in ("deb", "rpm"):
-        selected.append(only_one(
-            f"{arch} GUI .{ext}",
-            lambda p, arch=arch, tokens=tokens, ext=ext: (
-                p.name.lower().startswith("cordn-coordinator")
-                and p.suffix.lower() == f".{ext}"
-                and version in p.name
-                and any(token in p.name.lower() for token in tokens)
-            ),
-        ))
-
-# Native ARM64 server DEB.
-selected.append(only_one(
-    "ARM64 cordn-server .deb",
-    lambda p: p.name.lower().startswith("cordn-server")
-    and p.suffix.lower() == ".deb"
-    and version in p.name
-    and any(token in p.name.lower() for token in ("arm64", "aarch64")),
-))
-
-# Signed Android APKs, normalized by the Android matrix build.
-for abi in ("arm64", "armv7"):
-    name = f"cordn-coordinator-{version}-android-{abi}.apk"
-    selected.append(only_one(name, lambda p, name=name: p.name == name))
-
-for src in selected:
+for src in files:
+    if not src.stat().st_size or src.is_symlink():
+        raise SystemExit(f"Invalid artifact: {src}")
+    if src.suffix == ".deb":
+        name, arch = expected[src.name]
+        actual = subprocess.check_output([
+            "dpkg-deb", "--show", "--showformat=${Package} ${Version} ${Architecture}", src
+        ], text=True)
+        if actual != f"{name} {version} {arch}":
+            raise SystemExit(f"Unexpected DEB metadata in {src}: {actual}")
+    elif src.suffix == ".rpm":
+        name, arch = expected[src.name]
+        actual = subprocess.check_output([
+            "rpm", "-qp", "--qf", "%{NAME} %{VERSION} %{RELEASE} %{ARCH}", src
+        ], text=True)
+        if actual != f"{name} {version} 1 {arch}":
+            raise SystemExit(f"Unexpected RPM metadata in {src}: {actual}")
+    else:
+        abi = src.stem.rsplit("-", 1)[1]
+        subprocess.run(["python3", str(Path(__file__).with_name("verify-android-abi.py")), src, abi], check=True)
     dst = out / src.name
     shutil.copy2(src, dst)
     print(f"Included {dst} ({dst.stat().st_size} bytes)")

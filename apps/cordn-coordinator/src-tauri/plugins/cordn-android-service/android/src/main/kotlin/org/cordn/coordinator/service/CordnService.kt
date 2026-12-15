@@ -551,7 +551,7 @@ internal object InstanceRegistry {
 
     fun ensure(root: File): JSONArray = CoordinationLocks.control(root, "__registry__") { ensureUnlocked(root) }
 
-    private fun ensureUnlocked(root: File): JSONArray {
+    fun ensureUnlocked(root: File): JSONArray {
         val file = instancesFile(root)
         if (file.exists() || File(file.path + ".bak").exists()) {
             val existing = try { AtomicFile(file).openRead().bufferedReader().use { JSONArray(it.readText()) } }

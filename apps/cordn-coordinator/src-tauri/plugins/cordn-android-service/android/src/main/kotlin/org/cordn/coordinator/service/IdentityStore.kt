@@ -30,17 +30,7 @@ internal class IdentityStore(
             return normalized
         }
 
-        val stored = read()
-        if (stored != null) {
-            val (ciphertext, iv) = stored
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                existingKey(),
-                GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)),
-            )
-            return String(cipher.doFinal(Base64.decode(ciphertext, Base64.NO_WRAP)), Charsets.UTF_8)
-        }
+        existingIdentity()?.let { return it }
 
         check(listOf("cordn.sqlite", "cordn.sqlite-wal").none { File(directory, it).exists() }) { "Identity is missing but coordinator data exists; identity was not replaced" }
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -51,6 +41,17 @@ internal class IdentityStore(
         }
         store(secret)
         return secret
+    }
+
+    fun existingIdentity(): String? {
+        val (ciphertext, iv) = read() ?: return null
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            existingKey(),
+            GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)),
+        )
+        return String(cipher.doFinal(Base64.decode(ciphertext, Base64.NO_WRAP)), Charsets.UTF_8)
     }
 
     fun reset() {

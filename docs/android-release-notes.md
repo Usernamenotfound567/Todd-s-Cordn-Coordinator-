@@ -1,15 +1,16 @@
-## Todd's Coordinator 0.5.19
+## Todd's Coordinator 0.5.20
 
-This release updates the coordinator core and server to restore upstream parity while retaining the fork's reliability safeguards and multi-instance behavior. It also includes the Android service safety fixes and signed Android builds.
+### Encrypted setup backups
+
+- Use **Import / Export** to move names, configuration, private identities and SQLite databases. Initialize and stop all coordinators before exporting.
+- Imports add new, stopped instances. The entire backup must fit within five slots, including existing instances. Nothing is merged or replaced.
+- Anyone with the backup and passphrase controls those identities and data. Keep them separate. Do not run the same identity on two devices at once.
+- Schedules, recovery preferences, permissions and logs stay local. Verify the backup before retiring the source device.
 
 ### Android
 
-- Fixed: removing an extra coordinator could remain blocked with "Stop the coordinator and wait before changing data" after the worker had stopped. Running-state detection now checks the coordinator worker directly, so Stop, Delete and data actions unlock reliably.
-- Fixed: recovery-mode choice and restart schedule could fail to save or revert. Both now persist independently per coordinator.
-- Stop stays available while a coordinator is marked to run, including during automatic recovery retry; Delete stays disabled until it has fully stopped.
-- The Coordinators panel starts collapsed. Recovery mode, scheduled restarts and reboot resume remain separately configurable.
+- Imported identities are protected with fresh device-local Android Keystore keys. Choose a new local document for export. An interrupted provider copy may leave an incomplete file.
 - Android APKs are provided for **arm64** and **armv7**.
-- The Android service keeps multi-instance operation and safety behavior while sharing the upstream coordinator/server parity work.
 
 ### Linux server
 
@@ -18,6 +19,8 @@ This release updates the coordinator core and server to restore upstream parity 
 ### Linux desktop
 
 - Desktop GUI packages are available as DEB and RPM for x86_64 and arm64.
+- Close the GUI to use `cordn-coordinator backup export --output FILE`, `backup inspect FILE` or `backup import FILE`. The desktop identity file is private but not encrypted at rest.
+- On Linux with NVIDIA detected, WebKitGTK DMA-BUF rendering is disabled by default. An explicit `WEBKIT_DISABLE_DMABUF_RENDERER` value takes precedence.
 
 ### Important limitations
 

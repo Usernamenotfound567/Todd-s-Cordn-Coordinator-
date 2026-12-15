@@ -9,6 +9,8 @@ license = "MIT"
 links = "tauri-plugin-cordn-android-service"
 
 [dependencies]
+cordn-backup = { path = "../../backup" }
+tauri-plugin-dialog = "2"
 tauri = { version = "2.11.3", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -1,6 +1,7 @@
 [default]
 description = "Control and inspect the local cordn coordinator service"
 permissions = [
+  "allow-backup",
   "allow-start",
   "allow-restart-schedule",
   "allow-stop",

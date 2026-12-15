@@ -97,6 +97,11 @@ jobs:
           mkdir -p apps/cordn-coordinator/build
           test -f apps/cordn-coordinator/build/index.html || printf '<!doctype html>\n' > apps/cordn-coordinator/build/index.html
           cargo clippy --locked --manifest-path apps/cordn-coordinator/src-tauri/Cargo.toml --all-targets -- -D warnings 2>&1 | tee "$RUNNER_TEMP/desktop-clippy.log"
+      - name: Test encrypted setup and Linux renderer selection
+        working-directory: apps/cordn-coordinator/src-tauri
+        run: |
+          cargo test --locked -p cordn-backup
+          cargo test --locked -p cordn-coordinator-app --lib graphics
       - name: Surface desktop clippy diagnostics
         if: failure()
         shell: python

@@ -14,7 +14,7 @@ on:
       release_version:
         description: Numeric release version to build without publishing (for example 0.5.19).
         required: true
-        default: "0.5.19"
+        default: "0.5.20"
         type: string
 
 permissions:
@@ -194,7 +194,7 @@ jobs:
           set -o pipefail
           for attempt in 1 2 3; do
             set +e
-            ./gradlew :tauri-plugin-cordn-android-service:testDebugUnitTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/android-build.log"
+            bash gradlew :tauri-plugin-cordn-android-service:testDebugUnitTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/android-build.log"
             status=${PIPESTATUS[0]}
             set -e
             if [ "$status" -eq 0 ]; then exit 0; fi
@@ -222,6 +222,8 @@ jobs:
           test "$package" = "com.toddsmith456.cordn.coordinator"
           version="$("$aapt" dump badging "$output" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")"
           test "$version" = "$CORDN_ANDROID_VERSION_NAME"
+          code="$("$aapt" dump badging "$output" | sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p")"
+          test "$code" = "$CORDN_ANDROID_VERSION_CODE"
           python ../../scripts/verify-android-abi.py "$output" "$ABI"
           actual="$(printf '%s\n' "$details" | awk -F': ' '/Signer #1 certificate SHA-256 digest/{print $2}')"
           expected="80f84f7d629664ebeca758e31b8a1e712c10d89f6efebec4dca2bb37ef0997d2"
@@ -279,8 +281,11 @@ jobs:
           merge-multiple: true
       - name: Select exact requested release matrix and generate checksums
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then RELEASE_VERSION="$RELEASE_INPUT_VERSION"; else RELEASE_VERSION="${GITHUB_REF_NAME#v}"; fi
           RELEASE_VERSION="$RELEASE_VERSION" python scripts/prepare-unified-release.py
+          (cd release-files && sha256sum --strict --check SHA256SUMS.txt)
           find release-files -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
       - name: Create or update unified public release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

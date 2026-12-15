@@ -1,5 +1,19 @@
 use tauri::{command, AppHandle, Runtime};
 
+#[command]
+pub(crate) async fn backup<R: Runtime>(app: AppHandle<R>, export: bool, password: String) -> Result<String, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let picker = app.dialog().file();
+        let file = if export {
+            picker.set_file_name("cordn-setup.age").blocking_save_file()
+        } else {
+            picker.blocking_pick_file()
+        }.ok_or("Cancelled")?;
+        app.cordn_android_service().backup(&app, file, export, password)
+    }).await.map_err(|_| "Backup task failed".to_owned())?
+}
+
 use crate::{
     ConfigResponse, CordnAndroidServiceExt, CreateInstanceRequest, DeleteInstanceRequest,
     EncodePubkeyRequest, InstanceRequest, InstanceStartRequest, InstancesResponse, PubkeyDisplay,

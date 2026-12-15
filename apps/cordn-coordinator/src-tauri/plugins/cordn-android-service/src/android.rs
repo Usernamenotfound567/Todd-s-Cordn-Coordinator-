@@ -80,6 +80,50 @@ fn jstring_to_string(env: &mut JNIEnv, s: &JString) -> Result<String, String> {
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_cordn_coordinator_service_SetupTransfer_transfer(
+    mut env: JNIEnv, object: JObject, root: JString, path: JString, pass: JString, source: JString, version: JString,
+) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
+        let root = PathBuf::from(jstring_to_string(&mut env, &root)?);
+        let path = PathBuf::from(jstring_to_string(&mut env, &path)?);
+        let pass = jstring_to_string(&mut env, &pass)?;
+        let source = jstring_to_string(&mut env, &source)?;
+        if !source.is_empty() {
+            #[derive(serde::Deserialize)]
+            struct Item { id: String, name: String, key: String }
+            let items: Vec<Item> = serde_json::from_str(&source).map_err(|_| "Invalid registry")?;
+            let mut records = Vec::new();
+            for item in items {
+                let dir = root.join("instances").join(item.id);
+                records.push(cordn_backup::Record {
+                    name: item.name, key: item.key.into(),
+                    config: std::fs::read(dir.join("cordn-config.json")).map_err(|_| "Missing coordinator config")?,
+                    database: dir.join("cordn.sqlite"),
+                });
+            }
+            let version = jstring_to_string(&mut env, &version)?;
+            return cordn_backup::export(&root, records, version, pass, &path).map_err(|e| e.to_string());
+        }
+        let file = std::fs::File::open(path).map_err(|_| "Cannot open backup")?;
+        let stage = cordn_backup::inspect(&root, file, pass).map_err(|e| e.to_string())?;
+        // Keep the private staging guard alive until Kotlin finishes or cancels the batch.
+        let rows: Vec<_> = stage.records.iter().map(|r| serde_json::json!({
+            "name": r.name, "config": String::from_utf8_lossy(&r.config),
+            "key": r.key.as_str(), "database": r.database
+        })).collect();
+        let json = env.new_string(serde_json::Value::Array(rows).to_string()).map_err(|_| "Cannot prepare batch")?;
+        env.call_method(&object, "reviewAndInstall", "(Ljava/lang/String;)V", &[(&json).into()])
+            .map_err(|_| "Import failed")?;
+        Ok(())
+    })).unwrap_or_else(|_| Err("Backup failed".into()));
+    if let Err(message) = result {
+        if !env.exception_check().unwrap_or(true) {
+            let _ = env.throw_new("java/lang/IllegalStateException", message);
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_cordn_coordinator_service_CordnNative_runCoordinator(
     mut env: JNIEnv,
     _object: JObject,
