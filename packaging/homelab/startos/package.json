@@ -1,0 +1,5 @@
+{
+  "name": "cordn-startos",
+  "private": true,
+  "dependencies": { "@start9labs/start-sdk": "5.0.1" }
+}

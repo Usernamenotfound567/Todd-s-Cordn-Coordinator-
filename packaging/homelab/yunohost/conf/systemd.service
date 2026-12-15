@@ -1,0 +1,22 @@
+[Unit]
+Description=Cordn Coordinator
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__APP__
+Group=__APP__
+WorkingDirectory=__DATA_DIR__
+Environment=CORDN_DATA_DIR=__DATA_DIR__
+Environment=CORDN_BIN=__INSTALL_DIR__/cordn-server
+ExecStart=__INSTALL_DIR__/run.sh
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=__DATA_DIR__
+
+[Install]
+WantedBy=multi-user.target

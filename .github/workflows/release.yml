@@ -2,11 +2,13 @@ name: Release
 
 # Unified release lane: `v*` tags build desktop packages, the ARM64 server DEB, and both signed Android APKs.
 # Publishes the requested minimum matrix: GUI DEB/RPM for x86_64 + arm64,
-# ARM64 cordn-server DEB, and signed Android arm64 + armv7 APKs.
+# ARM64 server DEB, signed Android arm64 + armv7 APKs, YunoHost and StartOS.
 # The legacy `android-v*` lane remains available for private Android beta artifacts.
 
 on:
   push:
+    # This exact candidate branch builds and validates without publishing.
+    branches: ["beta/setup-0.5.20"]
     tags:
       - "v*"
   workflow_dispatch:
@@ -21,7 +23,7 @@ permissions:
   contents: read
 
 env:
-  RELEASE_INPUT_VERSION: ${{ inputs.release_version }}
+  RELEASE_INPUT_VERSION: ${{ inputs.release_version || '0.5.20' }}
 
 jobs:
 
@@ -160,7 +162,8 @@ jobs:
       - name: Configure Android version
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then version="$RELEASE_INPUT_VERSION"; else version="${GITHUB_REF_NAME#v}"; fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; else version="$RELEASE_INPUT_VERSION"; fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           core="${version%%-*}"
           IFS=. read -r major minor patch <<< "$core"
           version_code=$((major * 100000000 + minor * 1000000 + patch * 10000 + GITHUB_RUN_NUMBER % 10000))
@@ -246,7 +249,7 @@ jobs:
       - name: Package ARM64 DEB
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then VERSION="$RELEASE_INPUT_VERSION"; else VERSION="${GITHUB_REF_NAME#v}"; fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="$RELEASE_INPUT_VERSION"; fi
           mkdir -p dist-bin out-server
           cp target/release/cordn-server dist-bin/cordn-server
           curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.47.0/nfpm_2.47.0_Linux_arm64.tar.gz -o /tmp/nfpm.tar.gz
@@ -259,12 +262,72 @@ jobs:
           path: out-server/*.deb
           if-no-files-found: error
 
+  # Build on Debian 12 to avoid linking against a newer glibc than the hosts provide.
+  home-binaries:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: amd64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    container: rust:1-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cargo build --release --locked --features server -p cordn-server
+          cp target/release/cordn-server cordn-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: home-binary-${{ matrix.arch }}
+          path: cordn-${{ matrix.arch }}
+          if-no-files-found: error
+
+  home-packages:
+    needs: home-binaries
+    runs-on: ubuntu-24.04
+    outputs:
+      startos: ${{ steps.hashes.outputs.startos }}
+      yunohost: ${{ steps.hashes.outputs.yunohost }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: home-binary-*
+          path: target/homelab
+          merge-multiple: true
+      - name: Validate YunoHost manifest and build both universal packages
+        env:
+          ARM_SYSROOT: /usr/aarch64-linux-gnu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends squashfs-tools qemu-user-static libc6-arm64-cross libgcc-s1-arm64-cross python3-jsonschema sqlite3
+          curl -fsSL https://raw.githubusercontent.com/YunoHost/apps/529b3e3d22d1187a75609106fb688450bb5d7533/schemas/manifest.v2.schema.json -o target/homelab/schema.json
+          /usr/bin/python3 - <<'PY'
+          import json, jsonschema, tomllib
+          from pathlib import Path
+          jsonschema.validate(tomllib.loads(Path('packaging/homelab/yunohost/manifest.toml').read_text()), json.loads(Path('target/homelab/schema.json').read_text()))
+          PY
+          bash packaging/homelab/build.sh
+      - id: hashes
+        run: |
+          awk '/\.s9pk$/ {print "startos=" $1} /\.tar\.gz$/ {print "yunohost=" $1}' target/homelab/SHA256SUMS.txt >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-home-packages
+          path: |
+            target/homelab/cordn-*.s9pk
+            target/homelab/cordn-*-yunohost.tar.gz
+          if-no-files-found: error
+
   # ============================================================================
   # 4. PUBLISH THE VERIFIED CROSS-PLATFORM RELEASE MATRIX
   # ============================================================================
   release:
-    if: always() && needs.gui-linux.result == 'success' && needs.android-sdk-regression.result == 'success' && needs.android-release.result == 'success' && needs.server-deb-arm64.result == 'success'
     needs:
+      - home-packages
       - gui-linux
       - android-sdk-regression
       - android-release
@@ -280,10 +343,14 @@ jobs:
           path: artifacts
           merge-multiple: true
       - name: Select exact requested release matrix and generate checksums
+        env:
+          EXPECTED_STARTOS: ${{ needs.home-packages.outputs.startos }}
+          EXPECTED_YUNOHOST: ${{ needs.home-packages.outputs.yunohost }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends rpm
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then RELEASE_VERSION="$RELEASE_INPUT_VERSION"; else RELEASE_VERSION="${GITHUB_REF_NAME#v}"; fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then RELEASE_VERSION="${GITHUB_REF_NAME#v}"; else RELEASE_VERSION="$RELEASE_INPUT_VERSION"; fi
+          printf '%s  %s\n' "${EXPECTED_STARTOS:?}" artifacts/cordn-*.s9pk "${EXPECTED_YUNOHOST:?}" artifacts/cordn-*-yunohost.tar.gz | sha256sum --strict --check -
           RELEASE_VERSION="$RELEASE_VERSION" python scripts/prepare-unified-release.py
           (cd release-files && sha256sum --strict --check SHA256SUMS.txt)
           find release-files -maxdepth 1 -type f -printf '%f %s bytes\n' | sort

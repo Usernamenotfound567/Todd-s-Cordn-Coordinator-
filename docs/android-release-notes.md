@@ -14,6 +14,7 @@
 
 ### Linux server
 
+- The YunoHost v2 archive and StartOS 0.4.3 `.s9pk` each include x86-64 and ARM64 server binaries. These are standalone sideload packages, not catalog listings. Find the public key in the service logs. Back up the private identity and SQLite database together.
 - ARM64 Debian package installs the `cordn-server` binary, systemd unit, and environment configuration. Configure `/etc/cordn/cordn.env` before starting the service.
 
 ### Linux desktop

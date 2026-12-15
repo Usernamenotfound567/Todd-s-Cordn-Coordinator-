@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import subprocess
+import tarfile
+import tomllib
 
 version = os.environ.get("RELEASE_VERSION", "")
 if not version or any(ch not in "0123456789." for ch in version):
@@ -35,6 +37,8 @@ expected = {
     f"cordn-coordinator-{version}-1.aarch64.rpm": ("todd-s-coordinator", "aarch64"),
     f"cordn-coordinator-{version}-android-arm64.apk": None,
     f"cordn-coordinator-{version}-android-armv7.apk": None,
+    f"cordn-{version}-yunohost.tar.gz": None,
+    f"cordn-{version}.s9pk": None,
 }
 if sorted(p.name for p in files) != sorted(expected):
     raise SystemExit(f"Unexpected release matrix: {sorted(p.name for p in files)}")
@@ -56,7 +60,21 @@ for src in files:
         ], text=True)
         if actual != f"{name} {version} 1 {arch}":
             raise SystemExit(f"Unexpected RPM metadata in {src}: {actual}")
-    else:
+    elif src.suffix == '.gz':
+        with tarfile.open(src, 'r:gz') as package:
+            manifest = tomllib.loads(package.extractfile('cordn_ynh/manifest.toml').read().decode())
+            if manifest['id'] != 'cordn' or manifest['version'] != f'{version}~ynh1':
+                raise SystemExit('YunoHost metadata mismatch')
+            for name in ('bin/cordn-amd64', 'bin/cordn-arm64', 'bin/run.sh', 'scripts/install',
+                         'scripts/remove', 'scripts/backup', 'scripts/restore', 'scripts/upgrade'):
+                entry = package.getmember(f'cordn_ynh/{name}')
+                if not entry.isfile() or not entry.size or not entry.mode & 0o111:
+                    raise SystemExit(f'Invalid YunoHost executable: {name}')
+    elif src.suffix == '.s9pk':
+        # The build job has already inspected both SquashFS images with start-cli.
+        if src.stat().st_size < 1024 * 1024:
+            raise SystemExit('Truncated StartOS package')
+    elif src.suffix == '.apk':
         abi = src.stem.rsplit("-", 1)[1]
         subprocess.run(["python3", str(Path(__file__).with_name("verify-android-abi.py")), src, abi], check=True)
     dst = out / src.name
@@ -68,6 +86,6 @@ checksums.write_text("".join(
     f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
     for p in sorted(out.iterdir()) if p.is_file()
 ))
-if len(list(out.glob("*.deb"))) != 3 or len(list(out.glob("*.rpm"))) != 2 or len(list(out.glob("*.apk"))) != 2:
-    raise SystemExit("Final package matrix does not match: 3 DEBs, 2 RPMs, 2 Android APKs")
+if {p.name for p in out.iterdir()} != set(expected) | {checksums.name}:
+    raise SystemExit("Expected nine release packages and SHA256SUMS.txt")
 print(checksums.read_text(), end="")

@@ -1,0 +1,29 @@
+packaging_format = 2
+id = "cordn"
+name = "Cordn Coordinator"
+description.en = "Deliver encrypted MLS messages and key packages through Nostr relays"
+version = "0.5.20~ynh1"
+maintainers = ["toddsmith456"]
+
+[upstream]
+license = "MIT"
+code = "https://github.com/toddsmith456/Todd-s-Cordn-Coordinator-"
+
+[integration]
+yunohost = ">= 12.1.17"
+helpers_version = "2.1"
+architectures = ["amd64", "arm64"]
+multi_instance = false
+ldap = false
+sso = false
+disk = "100M"
+ram.build = "128M"
+ram.runtime = "256M"
+
+[install]
+
+[resources.system_user]
+[resources.install_dir]
+[resources.data_dir]
+[resources.apt]
+packages = "sqlite3, libgcc-s1"

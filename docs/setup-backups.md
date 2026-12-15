@@ -24,4 +24,4 @@ Allow extra private storage for snapshots or staging. Each database must be smal
 
 ## Release checks
 
-Before tagging, test both directions with disposable identities on desktop and Android, including an active worker, a cancelled preview, insufficient capacity, and failed destination writes. Check that public keys, stored rows and configuration survive; existing instances are unchanged; and imported coordinators stay stopped after restart. Run CI and the non-publishing Release workflow on the same commit. Compare the seven packages and SHA256SUMS.txt against the v0.5.19 matrix, check architectures, package versions, APK signatures and all digests. Never use a public tag as a validation run.
+Run CI and the non-publishing Release workflow on the same commit. Require the original seven packages plus the YunoHost archive and StartOS package. Check architectures, package versions, APK signatures and all nine digests. Never use a public tag as a validation run.
