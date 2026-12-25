@@ -29,6 +29,11 @@ use crate::{
 const MAX_LOG_BYTES: u64 = 64 * 1024;
 const INSTANCES_FILE: &str = "instances.json";
 
+/// Bounded auto-restart for unexpected worker exits (manual stops and the
+/// scheduled-restart path are excluded). Backoff grows per attempt.
+const AUTO_RESTART_LIMIT: usize = 3;
+const AUTO_RESTART_BACKOFF_MS: [u64; 3] = [5_000, 20_000, 60_000];
+
 static LOGGING: Once = Once::new();
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -76,6 +81,9 @@ struct WorkerState {
     public_key: Option<String>,
     last_error: Option<String>,
     manually_stopped: bool,
+    auto_restarts: usize,
+    suppress_auto_restart: bool,
+    next_retry_at_ms: Option<u64>,
     stop_tx: Option<oneshot::Sender<()>>,
     schedule_cancel: Option<oneshot::Sender<()>>,
 }
@@ -583,6 +591,9 @@ impl<R: Runtime> CordnAndroidService<R> {
         rt.worker.manually_stopped = false;
         rt.worker.state = "starting".into();
         rt.worker.last_error = None;
+        rt.worker.auto_restarts = 0;
+        rt.worker.next_retry_at_ms = None;
+        rt.worker.suppress_auto_restart = false;
         drop(guard);
 
         spawn_worker(
@@ -608,6 +619,7 @@ impl<R: Runtime> CordnAndroidService<R> {
             .get_mut(&payload.instance_id)
             .ok_or_else(|| crate::Error::InvalidConfig("unknown instance".into()))?;
         rt.worker.manually_stopped = true;
+        rt.worker.next_retry_at_ms = None;
         if let Some(tx) = rt.worker.stop_tx.take() {
             rt.worker.state = "stopping".into();
             let _ = tx.send(());
@@ -912,6 +924,7 @@ fn spawn_worker(
             if rt.worker.manually_stopped {
                 return;
             }
+            rt.worker.suppress_auto_restart = false;
             inner
                 .active
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -935,6 +948,11 @@ fn spawn_worker(
         {
             Ok(rt) => rt,
             Err(err) => {
+                tracing::error!(
+                    instance = %instance_id,
+                    error = %err,
+                    "failed to build tokio runtime for coordinator worker"
+                );
                 let mut guard = inner.instances.lock().unwrap();
                 if let Some(rtst) = guard.get_mut(&instance_id) {
                     rtst.worker.state = "error".into();
@@ -947,6 +965,8 @@ fn spawn_worker(
             }
         };
 
+        let retry_config = config.clone();
+        let retry_key = private_key_hex.clone();
         let server_cfg = build_server_config(config, private_key_hex, &dir);
         let run_result: Result<(), String> = rt.block_on(async {
             let server = runtime::start(server_cfg)
@@ -966,10 +986,13 @@ fn spawn_worker(
                     rtst.worker.state = "running".into();
                     rtst.worker.public_key = Some(pubkey);
                     rtst.worker.last_error = None;
+                    rtst.worker.auto_restarts = 0;
+                    rtst.worker.next_retry_at_ms = None;
                     let st = build_status(&dir, &rtst.worker);
                     let _ = persist_status(&dir, &st);
                 }
             }
+            tracing::info!(instance = %instance_id, "coordinator worker is running");
 
             let running = server.run_until(async {
                 let _ = stop_rx.await;
@@ -998,15 +1021,97 @@ fn spawn_worker(
             rtst.worker.stop_tx = None;
             match run_result {
                 Ok(()) => {
+                    tracing::info!(
+                        instance = %instance_id,
+                        "coordinator worker stopped (shutdown signal)"
+                    );
                     rtst.worker.state = "stopped".into();
                 }
                 Err(err) => {
+                    tracing::error!(
+                        instance = %instance_id,
+                        error = %err,
+                        "coordinator worker exited with error"
+                    );
                     rtst.worker.state = "error".into();
                     rtst.worker.last_error = Some(err);
                 }
             }
+
+            // Bounded auto-restart for unexpected exits. Manual stops and the
+            // scheduled-restart path (which respawns itself) are excluded.
+            let suppressed = std::mem::replace(&mut rtst.worker.suppress_auto_restart, false);
+            let retryable = !rtst.worker.manually_stopped
+                && !suppressed
+                && rtst.worker.auto_restarts < AUTO_RESTART_LIMIT;
+            let mut retry_delay_ms = 0u64;
+            if retryable {
+                let attempt = rtst.worker.auto_restarts + 1;
+                retry_delay_ms = AUTO_RESTART_BACKOFF_MS[attempt - 1];
+                rtst.worker.auto_restarts = attempt;
+                rtst.worker.next_retry_at_ms = Some(now_millis() + retry_delay_ms);
+                let detail = rtst
+                    .worker
+                    .last_error
+                    .take()
+                    .unwrap_or_else(|| "unexpected exit".into());
+                rtst.worker.last_error = Some(format!(
+                    "{detail} — auto-restart {attempt}/{AUTO_RESTART_LIMIT} in {}s",
+                    retry_delay_ms / 1000
+                ));
+                tracing::warn!(
+                    instance = %instance_id,
+                    attempt,
+                    delay_ms = retry_delay_ms,
+                    "scheduling bounded auto-restart after unexpected worker exit"
+                );
+            } else if suppressed {
+                tracing::info!(
+                    instance = %instance_id,
+                    "auto-restart suppressed (scheduled restart handles this stop)"
+                );
+            } else if rtst.worker.auto_restarts >= AUTO_RESTART_LIMIT {
+                tracing::error!(
+                    instance = %instance_id,
+                    "auto-restart limit reached; leaving worker stopped"
+                );
+            }
+
             let st = build_status(&dir, &rtst.worker);
             let _ = persist_status(&dir, &st);
+            drop(guard);
+
+            if retryable {
+                let inner_retry = inner.clone();
+                let id_retry = instance_id.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(retry_delay_ms));
+                    let proceed = {
+                        let mut g = inner_retry.instances.lock().unwrap();
+                        match g.get_mut(&id_retry) {
+                            Some(rt)
+                                if !rt.worker.manually_stopped
+                                    && (rt.worker.state == "stopped"
+                                        || rt.worker.state == "error") =>
+                            {
+                                rt.worker.state = "starting".into();
+                                rt.worker.last_error = None;
+                                true
+                            }
+                            _ => false,
+                        }
+                    };
+                    if !proceed {
+                        tracing::info!(
+                            instance = %id_retry,
+                            "auto-restart skipped (state changed before retry fired)"
+                        );
+                        return;
+                    }
+                    tracing::info!(instance = %id_retry, "auto-restart timer fired");
+                    spawn_worker(inner_retry, id_retry, retry_config, retry_key);
+                });
+            }
         }
     });
 }
@@ -1079,15 +1184,29 @@ async fn perform_scheduled_restart(inner: &Arc<Inner>, instance_id: &str) {
     let should_restart = {
         let mut guard = inner.instances.lock().unwrap();
         let Some(rt) = guard.get_mut(instance_id) else {
+            tracing::warn!(instance = %instance_id, "scheduled restart: instance not found");
             return;
         };
         if rt.worker.manually_stopped || rt.worker.state != "running" {
+            tracing::info!(
+                instance = %instance_id,
+                state = %rt.worker.state,
+                manually_stopped = rt.worker.manually_stopped,
+                "scheduled restart skipped (worker not running)"
+            );
             false
         } else if let Some(tx) = rt.worker.stop_tx.take() {
+            // The generic auto-restart must not double-spawn after this
+            // graceful stop; the respawn below handles it.
+            rt.worker.suppress_auto_restart = true;
+            rt.worker.auto_restarts = 0;
+            rt.worker.next_retry_at_ms = None;
             rt.worker.state = "stopping".into();
             let _ = tx.send(());
+            tracing::info!(instance = %instance_id, "scheduled restart: sending stop signal");
             true
         } else {
+            tracing::warn!(instance = %instance_id, "scheduled restart: no stop channel available");
             false
         }
     };
@@ -1113,24 +1232,54 @@ async fn perform_scheduled_restart(inner: &Arc<Inner>, instance_id: &str) {
         }
     }
 
-    let config = read_json::<CoordinatorConfig>(&dir.join("cordn-config.json")).unwrap_or_default();
-    let Ok(private_key) = get_or_create_identity(&dir, None) else {
-        return;
+    let config = match read_json::<CoordinatorConfig>(&dir.join("cordn-config.json")) {
+        Some(config) => config,
+        None => {
+            tracing::warn!(
+                instance = %instance_id,
+                "scheduled restart: config unreadable — restarting with defaults (empty relay list)"
+            );
+            CoordinatorConfig::default()
+        }
+    };
+    let private_key = match get_or_create_identity(&dir, None) {
+        Ok(key) => key,
+        Err(err) => {
+            tracing::error!(
+                instance = %instance_id,
+                error = %err,
+                "scheduled restart: identity unavailable — restart aborted, coordinator left stopped"
+            );
+            return;
+        }
     };
 
     {
         let mut guard = inner.instances.lock().unwrap();
         let Some(rt) = guard.get_mut(instance_id) else {
+            tracing::warn!(instance = %instance_id, "scheduled restart: instance vanished before respawn");
             return;
         };
         if rt.worker.manually_stopped || matches!(rt.worker.state.as_str(), "starting" | "running")
         {
+            tracing::warn!(
+                instance = %instance_id,
+                state = %rt.worker.state,
+                "scheduled restart: worker already restarting or stopped manually — skipping respawn"
+            );
             return;
+        }
+        if rt.worker.state == "stopping" {
+            tracing::warn!(
+                instance = %instance_id,
+                "scheduled restart: worker still stopping after 30s — respawning anyway"
+            );
         }
         rt.worker.state = "starting".into();
         rt.worker.last_error = None;
     }
     spawn_worker(inner.clone(), instance_id.to_owned(), config, private_key);
+    tracing::info!(instance = %instance_id, "scheduled restart: worker respawned");
 }
 
 fn build_server_config(
@@ -1221,8 +1370,12 @@ fn build_status(data_dir: &Path, worker: &WorkerState) -> ServiceStatus {
         state: worker.state.clone(),
         public_key: worker.public_key.clone(),
         last_error: worker.last_error.clone(),
-        recovery_attempt: None,
-        next_retry_at: None,
+        recovery_attempt: if worker.auto_restarts > 0 {
+            Some(worker.auto_restarts as u64)
+        } else {
+            None
+        },
+        next_retry_at: worker.next_retry_at_ms,
         wanted: None,
         battery_exempt: true,
     }
