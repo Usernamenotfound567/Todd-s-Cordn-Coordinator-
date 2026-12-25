@@ -9,7 +9,7 @@ use std::{
 
 use cordn_core::Synchronous;
 use cordn_server::{
-    config::{ServerConfig, StorageBackend, StorageConfig},
+    config::{DiscoverabilityConfig, ServerConfig, StorageBackend, StorageConfig},
     runtime,
 };
 use jni::{
@@ -400,6 +400,12 @@ fn server_config(
             sqlite_synchronous: Synchronous::Normal,
         },
         max_age_ms: i64::from(config.max_age_days) * 86_400_000,
+        discoverability: DiscoverabilityConfig {
+            // No hardcoded fallback relays: self-description publications go
+            // only to the relays the user configured (parity with desktop).
+            fallback_relay_urls: Vec::new(),
+            ..DiscoverabilityConfig::default()
+        },
         ..ServerConfig::default()
     }
 }
@@ -425,25 +431,20 @@ pub(crate) fn publish_relay_list(
     req: PublishRelayListRequest,
 ) -> crate::Result<PublishRelayListResult> {
     use nostr_sdk::prelude::*;
-    if req.relay_urls.is_empty() {
-        return Err(crate::Error::InvalidConfig(
-            "at least one relay URL is required".into(),
-        ));
-    }
-    let fallbacks: Vec<String> = vec![
-        "wss://purplepag.es".into(),
-        "wss://relay.damus.io".into(),
-        "wss://relay.primal.net".into(),
-        "wss://nos.lol".into(),
-        "wss://relay.nostr.net".into(),
-    ];
-    let mut all_targets: Vec<String> = req
+    // Relays come only from the user's Settings; nothing is hardcoded
+    // (parity with desktop).
+    let relay_urls: Vec<String> = req
         .relay_urls
         .iter()
-        .chain(fallbacks.iter())
         .map(|u| u.trim().trim_end_matches('/').to_owned())
         .filter(|u| !u.is_empty())
         .collect();
+    if relay_urls.is_empty() {
+        return Err(crate::Error::InvalidConfig(
+            "no relays configured - add relay URLs in Settings first".into(),
+        ));
+    }
+    let mut all_targets = relay_urls.clone();
     all_targets.sort();
     all_targets.dedup();
 
